@@ -36,6 +36,9 @@ final class HUDWindowController: NSWindowController {
     // Real-data widgets
     private let localNetwork: LocalNetworkWidget
 
+    // Audio level meter
+    private let rms: RMSWidget
+
     init() {
         let screenFrame = (NSScreen.main ?? NSScreen.screens.first!).frame
         self.hudView = HUDView(frame: NSRect(origin: .zero, size: screenFrame.size))
@@ -55,6 +58,7 @@ final class HUDWindowController: NSWindowController {
         let networkTopology_ = NetworkTopologyWidget();   networkTopology_.revealDelay = Theme.Reveal.networkTopology
         let wireframeModel_ = WireframeModelWidget();     wireframeModel_.revealDelay = Theme.Reveal.wireframeModel
         let localNetwork_ = LocalNetworkWidget();         localNetwork_.revealDelay = Theme.Reveal.localNetwork
+        let rms_ = RMSWidget();                            rms_.revealDelay = Theme.Reveal.rms
 
         self.kpi = kpi_
         self.llm = llm_
@@ -68,13 +72,14 @@ final class HUDWindowController: NSWindowController {
         self.networkTopology = networkTopology_
         self.wireframeModel = wireframeModel_
         self.localNetwork = localNetwork_
+        self.rms = rms_
 
         super.init(window: hudWindow)
 
         // Collect all framed widgets to build backdrops.
         let framedWidgets: [HUDElement] = [
             kpi, llm, clocks, log, tasks, compass, schedule, ticker,
-            forceGraph, networkTopology, wireframeModel, localNetwork
+            forceGraph, networkTopology, wireframeModel, localNetwork, rms
         ]
 
         let container = hudWindow.containerView
@@ -152,7 +157,7 @@ final class HUDWindowController: NSWindowController {
                 vitalsWidget,
                 spectrumWidget,
                 kpi, llm, clocks, log, tasks, compass, schedule, ticker,
-                forceGraph, networkTopology, wireframeModel, localNetwork
+                forceGraph, networkTopology, wireframeModel, localNetwork, rms
             ]
             for v in backdropViews { v.isHidden = false }
             hudWindow.orderFrontRegardless()

@@ -18,33 +18,59 @@ final class LogStreamWidget: FramedHUDWidget {
         var flashAge: Float = 999
     }
 
-    private struct Line {
-        let level: String      // INFO / WARN / ERROR
-        let timestamp: String
+    private enum Severity {
+        case info, warn, error
+        var glyph: String {
+            switch self {
+            case .info:  return Theme.LogStream.infoGlyph
+            case .warn:  return Theme.LogStream.warnGlyph
+            case .error: return Theme.LogStream.errorGlyph
+            }
+        }
+        /// Color applied to the severity glyph AND the message body — preserves the
+        /// existing per-line color language (info = white, warn = amber, error = red).
+        var color: NSColor {
+            switch self {
+            case .info:  return Theme.Palette.textWhite
+            case .warn:  return Theme.Palette.textLogWarn
+            case .error: return Theme.Palette.textLogError
+            }
+        }
+    }
+
+    private struct LogMessage {
+        let category: String
         let body: String
     }
 
-    private let messagePool: [String] = [
-        "Renderer encoded 11 elements",
-        "Texture pool size: 240 KB",
-        "Drawable acquired in 0.4 ms",
-        "MTKView reported drawableSize change",
-        "Frame budget: 16.6 ms",
-        "Pipeline cache hit: widget",
-        "CoreText raster cost: 0.2 ms",
-        "Detected backing scale 2.0",
-        "Floating window joined all spaces",
-        "Ornament SDF AA factor recomputed",
-        "Orb radius set to 0.18",
-        "Status item menu opened",
-        "Mock KPI tick complete",
-        "Mock LLM telemetry: tok/s drifted",
-        "Compass heading wrapped at 360°",
-        "Spectrum buffer cycled",
-        "Schedule countdown crossed boundary",
-        "Status ticker advanced to slot 7",
-        "Vitals: battery -0.03%",
-        "Task list shuffled active task",
+    private struct Line {
+        let level: Severity
+        let timestamp: String
+        let category: String
+        let body: String
+    }
+
+    private let messagePool: [LogMessage] = [
+        LogMessage(category: "RNDR", body: "Renderer encoded 11 elements"),
+        LogMessage(category: "RNDR", body: "Frame budget: 16.6 ms"),
+        LogMessage(category: "RNDR", body: "Detected backing scale 2.0"),
+        LogMessage(category: "RNDR", body: "Ornament SDF AA factor recomputed"),
+        LogMessage(category: "PIPE", body: "Pipeline cache hit: widget"),
+        LogMessage(category: "PIPE", body: "MTKView reported drawableSize change"),
+        LogMessage(category: "PIPE", body: "Drawable acquired in 0.4 ms"),
+        LogMessage(category: "TXTR", body: "Texture pool size: 240 KB"),
+        LogMessage(category: "TXTR", body: "CoreText raster cost: 0.2 ms"),
+        LogMessage(category: "OPS",  body: "Orb radius set to 0.18"),
+        LogMessage(category: "OPS",  body: "Status item menu opened"),
+        LogMessage(category: "OPS",  body: "Floating window joined all spaces"),
+        LogMessage(category: "OPS",  body: "Mock KPI tick complete"),
+        LogMessage(category: "OPS",  body: "Mock LLM telemetry: tok/s drifted"),
+        LogMessage(category: "OPS",  body: "Compass heading wrapped at 360°"),
+        LogMessage(category: "OPS",  body: "Spectrum buffer cycled"),
+        LogMessage(category: "OPS",  body: "Schedule countdown crossed boundary"),
+        LogMessage(category: "OPS",  body: "Status ticker advanced to slot 7"),
+        LogMessage(category: "OPS",  body: "Vitals: battery -0.03%"),
+        LogMessage(category: "OPS",  body: "Task list shuffled active task"),
     ]
 
     private var lines: [Line] = []
@@ -80,15 +106,28 @@ final class LogStreamWidget: FramedHUDWidget {
         let now = Date()
         let fmt = DateFormatter()
         fmt.dateFormat = "HH:mm:ss.SSS"
-        let level: String
         let r = Float.random(in: 0...1)
-        if r < 0.05 { level = "ERROR" }
-        else if r < 0.20 { level = "WARN" }
-        else { level = "INFO" }
-        let body = messagePool.randomElement() ?? "..."
-        let line = Line(level: level, timestamp: fmt.string(from: now), body: body)
+        let level: Severity = r < 0.05 ? .error : (r < 0.20 ? .warn : .info)
+        let msg = messagePool.randomElement() ?? LogMessage(category: "OPS", body: "...")
+        let line = Line(level: level, timestamp: fmt.string(from: now), category: msg.category, body: msg.body)
         lines.insert(line, at: 0)
         if lines.count > maxLines { lines.removeLast(lines.count - maxLines) }
+    }
+
+    // Newest-on-top ordering: index 0 is visually at the top.
+    // `above` (visually above) is i-1 = NEWER, `below` is i+1 = OLDER.
+    // A run of same-category lines becomes a vertical group: top corner at the newest,
+    // bottom corner at the oldest, single vertical line in between.
+    private func threadConnectorGlyph(at i: Int) -> String {
+        let cur = lines[i].category
+        let above = i > 0 ? lines[i - 1].category : nil
+        let below = i < lines.count - 1 ? lines[i + 1].category : nil
+        let connectsUp = above == cur
+        let connectsDown = below == cur
+        if connectsUp && connectsDown { return Theme.LogStream.threadConnectorMid }
+        if !connectsUp && connectsDown { return Theme.LogStream.threadConnectorTop }
+        if connectsUp && !connectsDown { return Theme.LogStream.threadConnectorBottom }
+        return Theme.LogStream.threadConnectorLone
     }
 
     private func rebuildText(context: FrameContext) {
@@ -107,19 +146,35 @@ final class LogStreamWidget: FramedHUDWidget {
         ]
         attributed.append(NSAttributedString(string: "[ LOG STREAM ]\n", attributes: header))
 
-        for line in lines {
-            let color: NSColor
-            switch line.level {
-            case "ERROR": color = Theme.Palette.textLogError
-            case "WARN":  color = Theme.Palette.textLogWarn
-            default:      color = Theme.Palette.textWhite
-            }
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: font, .foregroundColor: color, .paragraphStyle: paragraph
+        let timestampAttrs: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: Theme.LogStream.timestampColor,
+            .paragraphStyle: paragraph
+        ]
+
+        for i in 0..<lines.count {
+            let line = lines[i]
+            let categoryColor = Theme.LogStream.categoryColors[line.category] ?? Theme.Palette.textWhite
+            let connector = threadConnectorGlyph(at: i)
+
+            attributed.append(NSAttributedString(string: line.timestamp + " ", attributes: timestampAttrs))
+
+            // Threading gutter glyph + category tag, both in the category's color so the
+            // visual run reads as one cohesive thread.
+            let threadAttrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: categoryColor,
+                .paragraphStyle: paragraph
             ]
-            let levelTag = "[\(line.level)]".padding(toLength: 7, withPad: " ", startingAt: 0)
-            let composed = "\(line.timestamp) \(levelTag) \(line.body)\n"
-            attributed.append(NSAttributedString(string: composed, attributes: attrs))
+            attributed.append(NSAttributedString(string: "\(connector) \(line.category) ", attributes: threadAttrs))
+
+            // Severity glyph + body, both tinted by severity so warn/error rows pop visually.
+            let bodyAttrs: [NSAttributedString.Key: Any] = [
+                .font: font,
+                .foregroundColor: line.level.color,
+                .paragraphStyle: paragraph
+            ]
+            attributed.append(NSAttributedString(string: "\(line.level.glyph) \(line.body)\n", attributes: bodyAttrs))
         }
 
         let microID = String(format: "0x%04X", abs(ObjectIdentifier(self).hashValue) & 0xFFFF)

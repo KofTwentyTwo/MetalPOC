@@ -34,6 +34,8 @@
 	<string>MetalPOC displays your approximate location on the HUD.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>MetalPOC displays your approximate location on the HUD.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MetalPOC visualizes microphone level on the HUD.</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 </dict>

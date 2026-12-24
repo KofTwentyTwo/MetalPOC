@@ -62,21 +62,17 @@ final class KPIClusterWidget: FramedHUDWidget {
             let drift = Float.random(in: -3.5...3.5)
             kpis[i].value = min(99, max(1, kpis[i].value + drift))
             kpis[i].history.append(kpis[i].value)
-            if kpis[i].history.count > 20 { kpis[i].history.removeFirst() }
+            if kpis[i].history.count > Theme.KPI.historyLength {
+                kpis[i].history.removeFirst()
+            }
         }
-    }
-
-    private func barGauge(_ value: Float, max: Float, segments: Int = 10) -> String {
-        let filled = Int((value / max) * Float(segments))
-        let f = Swift.max(0, Swift.min(segments, filled))
-        return String(repeating: "▰", count: f) + String(repeating: "▱", count: segments - f)
     }
 
     private func rebuildText(context: FrameContext) {
         let widthPts  = CGFloat(size.x) * CGFloat(context.resolution.x) / CGFloat(context.scaleFactor)
         let heightPts = CGFloat(size.y) * CGFloat(context.resolution.y) / CGFloat(context.scaleFactor)
 
-        let bodyFont = Theme.Font.body(size: Theme.Font.widgetBodySize)
+        let bodyFont  = Theme.Font.body(size: Theme.Font.widgetBodySize)
         let titleFont = Theme.Font.title(size: Theme.Font.widgetTitleSize)
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineSpacing = 2
@@ -86,54 +82,113 @@ final class KPIClusterWidget: FramedHUDWidget {
             .foregroundColor: Theme.Palette.textWhite,
             .paragraphStyle: paragraph
         ]
-        let bodyAttrs: [NSAttributedString.Key: Any] = [
-            .font: bodyFont,
-            .foregroundColor: Theme.Palette.textWhite,
-            .paragraphStyle: paragraph
-        ]
-        let lines = kpis.map { kpi -> String in
-            let bar = barGauge(kpi.value, max: 100)
-            return String(format: "%@  %@  %5.1f%@", kpi.label, bar, kpi.value, kpi.unit)
+
+        let attributed = NSMutableAttributedString()
+        attributed.append(NSAttributedString(string: "[ SYS KPI ]\n", attributes: titleAttrs))
+
+        // Each KPI is two lines: a header row (label tab-stop value) and a blank pseudo-line
+        // where the full-width sparkline gets drawn via extraDraw.
+        let inset = max(4, min(40, min(widthPts, heightPts) * 0.10))
+        // Tab-stop location is measured from the paragraph's left margin (the text frame's
+        // left edge, which is already inset). Use `frame width = widthPts - 2*inset` minus
+        // a small right margin so the value sits at the right edge without wrapping.
+        let rightTabX = max(40, widthPts - 2 * inset - 4)
+        let rowParagraph = NSMutableParagraphStyle()
+        rowParagraph.lineSpacing = 2
+        rowParagraph.tabStops = [NSTextTab(textAlignment: .right, location: rightTabX)]
+
+        for kpi in kpis {
+            let rowAttrs: [NSAttributedString.Key: Any] = [
+                .font: bodyFont,
+                .foregroundColor: Theme.Palette.textWhite,
+                .paragraphStyle: rowParagraph
+            ]
+            let valStr = String(format: "%5.1f%@", kpi.value, kpi.unit)
+            attributed.append(NSAttributedString(string: "\(kpi.label)\t\(valStr)\n", attributes: rowAttrs))
+            // Empty pseudo-line for the sparkline. A single space keeps CT from collapsing it.
+            let sparkLineAttrs: [NSAttributedString.Key: Any] = [
+                .font: bodyFont,
+                .foregroundColor: NSColor.clear,
+                .paragraphStyle: paragraph
+            ]
+            attributed.append(NSAttributedString(string: " \n", attributes: sparkLineAttrs))
         }
+
         let microID = String(format: "0x%04X", abs(ObjectIdentifier(self).hashValue) & 0xFFFF)
         let microAttrs: [NSAttributedString.Key: Any] = [
             .font: Theme.Font.body(size: Theme.Font.microReadoutSize),
             .foregroundColor: Theme.Palette.textMicroReadout,
             .paragraphStyle: { let p = NSMutableParagraphStyle(); p.alignment = .right; return p }()
         ]
-        let attributed = NSMutableAttributedString()
-        attributed.append(NSAttributedString(string: "[ SYS KPI ]\n", attributes: titleAttrs))
-        attributed.append(NSAttributedString(string: lines.joined(separator: "\n"), attributes: bodyAttrs))
         attributed.append(NSAttributedString(string: "\n\(microID)", attributes: microAttrs))
 
-        let kpisCopy = kpis  // capture for closure
+        // Capture KPIs by value for the closure.
+        let kpisCopy = kpis
         textTexture = context.textRasterizer.rasterize(
             attributed,
             maxSize: CGSize(width: widthPts, height: heightPts),
             scale: CGFloat(context.scaleFactor)
         ) { ctx, size in
-            // Draw sparklines for each KPI row on the right side.
-            let titleHeight: CGFloat = 20  // approx space for title line
-            let lineHeight: CGFloat = 16   // approx per-row height
-            let sparkW: CGFloat = 56       // width of sparkline area
-            let sparkH: CGFloat = 9        // height of sparkline
-            let sparkX: CGFloat = size.width - sparkW - 4  // right-aligned with small margin
-            ctx.setStrokeColor(NSColor(red: CGFloat(Theme.Palette.cyanTint.x), green: CGFloat(Theme.Palette.cyanTint.y), blue: CGFloat(Theme.Palette.cyanTint.z), alpha: 0.65).cgColor)
-            ctx.setLineWidth(0.75)
-            ctx.setLineJoin(.round)
+            let titleHeight: CGFloat = 22
+            let rowHeight   = Theme.KPI.rowHeight
+            let sparkHeight = Theme.KPI.sparklineHeight
+            let leftInset   = max(4, min(40, min(size.width, size.height) * 0.10))
+            let sparkX      = leftInset
+            let sparkW      = max(0, size.width - 2 * leftInset)
+
+            let cyanBase = NSColor(
+                red:   CGFloat(Theme.Palette.cyanTint.x),
+                green: CGFloat(Theme.Palette.cyanTint.y),
+                blue:  CGFloat(Theme.Palette.cyanTint.z),
+                alpha: 1.0
+            )
+            let fillColor = cyanBase.withAlphaComponent(Theme.KPI.sparklineFillAlpha)
+            let lineColor = cyanBase.withAlphaComponent(Theme.KPI.sparklineLineAlpha)
+
             for (i, kpi) in kpisCopy.enumerated() where kpi.history.count >= 2 {
-                let rowY = titleHeight + CGFloat(i) * lineHeight + 3
-                let pts = kpi.history.enumerated().map { (idx, val) -> CGPoint in
-                    let x = sparkX + (CGFloat(idx) / CGFloat(max(kpi.history.count - 1, 1))) * sparkW
+                // Each KPI occupies two text-line slots: header (i*2) and sparkline (i*2 + 1).
+                // Y is measured DOWN from the top of the widget bitmap; the text frame is
+                // inset by `leftInset` on the top edge, so add it here to land on the sparkline
+                // pseudo-line rather than floating above the title.
+                let sparkLineTopY = leftInset + titleHeight + CGFloat(i * 2 + 1) * rowHeight + Theme.KPI.rowToSparklineSpacing
+                let sparkY = sparkLineTopY
+                let sparkBottom = sparkY + sparkHeight
+
+                // Build points across the full inner width — newest sample lands at the right edge.
+                let denom = CGFloat(max(kpi.history.count - 1, 1))
+                let pts: [CGPoint] = kpi.history.enumerated().map { idx, val in
+                    let x = sparkX + (CGFloat(idx) / denom) * sparkW
                     let norm = CGFloat(min(max(val / 100.0, 0.0), 1.0))
-                    // CGContext y-down: rowY is top of row, sparkH down from there
-                    let y = rowY + (1.0 - norm) * sparkH
+                    let y = sparkY + (1.0 - norm) * sparkHeight
                     return CGPoint(x: x, y: y)
                 }
+
+                // Area fill beneath the curve — gives the sparkline weight without competing
+                // with the text above. Closed by dropping down to the sparkline baseline.
+                ctx.beginPath()
+                ctx.move(to: CGPoint(x: pts[0].x, y: sparkBottom))
+                ctx.addLine(to: pts[0])
+                for p in pts.dropFirst() { ctx.addLine(to: p) }
+                ctx.addLine(to: CGPoint(x: pts.last!.x, y: sparkBottom))
+                ctx.closePath()
+                ctx.setFillColor(fillColor.cgColor)
+                ctx.fillPath()
+
+                // Line trace on top.
                 ctx.beginPath()
                 ctx.move(to: pts[0])
                 for p in pts.dropFirst() { ctx.addLine(to: p) }
+                ctx.setStrokeColor(lineColor.cgColor)
+                ctx.setLineWidth(Theme.KPI.sparklineLineWidth)
+                ctx.setLineJoin(.round)
                 ctx.strokePath()
+
+                // Current-value dot at the right end so the eye finds "now" instantly.
+                if let last = pts.last {
+                    let r = Theme.KPI.currentValueDotRadius
+                    ctx.setFillColor(cyanBase.cgColor)
+                    ctx.fillEllipse(in: CGRect(x: last.x - r, y: last.y - r, width: r * 2, height: r * 2))
+                }
             }
         }
     }

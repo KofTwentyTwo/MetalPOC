@@ -31,7 +31,10 @@ enum Theme {
     }
 
     enum Layout {
-        static let kpiCluster    = WidgetFrame(origin: SIMD2(0.050, 0.825), size: SIMD2(0.250, 0.065))
+        // Taller than the original (0.065) to make room for full-width sparklines drawn
+        // beneath each KPI's header row. Origin moved down to keep top edge aligned with
+        // the worldClocks row while filling the gap above logStream.
+        static let kpiCluster    = WidgetFrame(origin: SIMD2(0.050, 0.760), size: SIMD2(0.260, 0.130))
         static let llmTelemetry  = WidgetFrame(origin: SIMD2(0.700, 0.810), size: SIMD2(0.250, 0.080))
         static let worldClocks   = WidgetFrame(origin: SIMD2(0.330, 0.895), size: SIMD2(0.340, 0.040))
         static let logStream     = WidgetFrame(origin: SIMD2(0.050, 0.500), size: SIMD2(0.260, 0.260))
@@ -47,6 +50,9 @@ enum Theme {
         static let forceGraph      = WidgetFrame(origin: SIMD2(0.690, 0.300), size: SIMD2(0.260, 0.300))
         static let wireframeModel  = WidgetFrame(origin: SIMD2(0.430, 0.730), size: SIMD2(0.140, 0.140))
         static let localNetwork    = WidgetFrame(origin: SIMD2(0.330, 0.150), size: SIMD2(0.340, 0.135))
+        // RMS audio level meter — sits in the gap between wireframeModel (right edge
+        // 0.570) and llmTelemetry (left edge 0.700), under worldClocks (bottom 0.895).
+        static let rms             = WidgetFrame(origin: SIMD2(0.572, 0.733), size: SIMD2(0.126, 0.137))
     }
 
     // MARK: - Fonts
@@ -129,6 +135,21 @@ enum Theme {
         static let forceGraphPhysicsHz: Float = 60
         static let topologyFlowSpeedPerSec: Float = 0.4
         static let modelRotationDegPerSec: Float = 18
+
+        // Resource radar (wireframeModel widget — now a radar/spider chart)
+        static let resourceUpdateSec: Float = 0.5
+        static let resourceDriftAmplitude: Float = 4.0
+        /// Exponential-smoothing time constant (seconds) for the radar polygon's tween
+        /// from the previous target to the new one. Lower = snappier; higher = lazier.
+        static let resourceSmoothingTau: Float = 0.30
+
+        // RMS meter widget — continuous animation, no fixed update interval.
+        /// Peak-hold decay in normalized units per second.
+        static let rmsPeakDecayPerSec: Float = 0.45
+        /// Chance per second of a new mock "speech burst" starting on the MIC channel.
+        static let rmsMicBurstChancePerSec: Float = 0.35
+        /// Decay rate of the MIC burst envelope.
+        static let rmsMicBurstDecayPerSec: Float = 1.6
     }
 
     // MARK: - Per-widget reveal delays (staggered boot-up sequence)
@@ -146,6 +167,7 @@ enum Theme {
         static let forceGraph:      Float = 2.1
         static let wireframeModel:  Float = 2.3
         static let localNetwork:    Float = 1.5
+        static let rms:             Float = 2.5
     }
 
     // MARK: - Local Network widget config
@@ -183,6 +205,82 @@ enum Theme {
         static let blurMaterial: NSVisualEffectView.Material = .hudWindow
         /// Force a dark vibrant appearance regardless of system mode.
         static let blurAppearanceName: NSAppearance.Name = .vibrantDark
+    }
+
+    // MARK: - KPI cluster visualization
+
+    enum KPI {
+        /// Height of each sparkline (drawn beneath the KPI's header row).
+        static let sparklineHeight: CGFloat = 8
+        /// Approximate vertical advance per text row (matches widgetBodySize + lineSpacing).
+        static let rowHeight: CGFloat = 14
+        /// Gap between the header row's baseline and the sparkline top.
+        static let rowToSparklineSpacing: CGFloat = 1
+        /// Number of samples retained for the sparkline trail.
+        static let historyLength: Int = 40
+        /// Stroke width for the sparkline curve.
+        static let sparklineLineWidth: CGFloat = 0.85
+        /// Alpha of the area fill beneath the curve.
+        static let sparklineFillAlpha: CGFloat = 0.16
+        /// Alpha of the curve itself.
+        static let sparklineLineAlpha: CGFloat = 0.85
+        /// Radius of the current-value dot at the right end of each sparkline.
+        static let currentValueDotRadius: CGFloat = 1.5
+    }
+
+    // MARK: - Log stream visualization (severity glyphs + threading)
+
+    enum LogStream {
+        /// Severity glyphs used in place of the old [INFO]/[WARN]/[ERROR] tags.
+        static let infoGlyph  = "›"
+        static let warnGlyph  = "▲"
+        static let errorGlyph = "■"
+
+        /// Per-category tint used for the thread connector glyph and category tag.
+        /// Adjacent log lines sharing a category visually link via the gutter connector.
+        static let categoryColors: [String: NSColor] = [
+            "RNDR": NSColor(red: 0.40, green: 0.85, blue: 1.00, alpha: 1.0),
+            "PIPE": NSColor(red: 1.00, green: 0.60, blue: 0.95, alpha: 1.0),
+            "TXTR": NSColor(red: 1.00, green: 0.95, blue: 0.50, alpha: 1.0),
+            "OPS":  NSColor(red: 0.60, green: 1.00, blue: 0.70, alpha: 1.0),
+        ]
+
+        /// Box-drawing glyphs for the threading gutter.
+        static let threadConnectorTop:    String = "┌"
+        static let threadConnectorMid:    String = "│"
+        static let threadConnectorBottom: String = "└"
+        static let threadConnectorLone:   String = "·"
+
+        /// Color for the timestamp prefix (de-emphasized so threading + body stand out).
+        static let timestampColor: NSColor = NSColor(white: 0.55, alpha: 1.0)
+    }
+
+    // MARK: - Task list visualization (progress bars + subitems)
+
+    enum TaskList {
+        /// Height of the drawn progress bar (drawn on the pseudo-line below the active task).
+        static let progressBarHeight: CGFloat = 5
+        /// Left inset of the bar from the widget's text-region edge.
+        static let progressBarLeftInset: CGFloat = 16
+        /// Right inset of the bar — leaves room for the right-aligned percent label.
+        static let progressBarRightInset: CGFloat = 40
+        /// Track (unfilled) alpha.
+        static let progressTrackAlpha: CGFloat = 0.10
+        /// Outline stroke alpha.
+        static let progressOutlineAlpha: CGFloat = 0.25
+        /// Vertical offset of the bar within its pseudo-line (small visual centering).
+        static let progressBarRowOffsetY: CGFloat = 5
+        /// Subitem font size (smaller than the parent task line).
+        static let subitemFontSize: CGFloat = 9
+        /// Indent prefix for subitem rows.
+        static let subitemIndent: String = "    "
+        /// Max subitems to display under the active task.
+        static let maxSubitemsShown: Int = 3
+        /// Approximate line height used to compute the active-task overlay Y position.
+        /// (Matches taskBodySize=11 + lineSpacing=3 + glyph margins.)
+        static let approxLineHeight: CGFloat = 16
+        /// Approximate title row height (title font + spacing).
+        static let approxTitleHeight: CGFloat = 22
     }
 
     // MARK: - Glitch (RGB-split post-process)
