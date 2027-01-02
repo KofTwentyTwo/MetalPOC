@@ -91,3 +91,8 @@ Sources/
 
 - **License**: MIT License. See [LICENSE](LICENSE) for details.
 - **Bundled Fonts**: [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) by Carrois Apostrophe and [Orbitron](https://fonts.google.com/specimen/Orbitron) by Matt McInerney (OFL).
+
+## Apple signing
+
+Build and test on Grogu. Use team `UC9R3P8ZUU` for approved releases there.
+This prototype keeps its unsigned build settings. A team ID alone does not authorize distribution.
